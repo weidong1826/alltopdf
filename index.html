@@ -114,7 +114,14 @@
                     <div class="flex items-center space-x-2 mt-2">
                         <input type="checkbox" id="fit-width" checked class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded">
                         <label for="fit-width" class="text-sm text-gray-700">
-                            将所有列调整为一页宽度 (Fit All Columns)
+                            将所有列调整为一页宽度
+                        </label>
+                    </div>
+                    <!-- New Option: Show Filename -->
+                    <div class="flex items-center space-x-2 mt-2">
+                        <input type="checkbox" id="show-filename" checked class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded">
+                        <label for="show-filename" class="text-sm text-gray-700">
+                            在 PDF 中显示文件名
                         </label>
                     </div>
                     <p class="text-xs text-gray-400 mt-1">适用于列数较多的表格，会自动缩小比例以适应页面。</p>
@@ -328,6 +335,7 @@
 
         async function generateExcelPDF(doc, pageWidth, pageHeight, margin) {
             const fitWidth = document.getElementById('fit-width').checked;
+            const showFilename = document.getElementById('show-filename').checked;
             
             // 1. Clone the table to the sandbox for rendering
             const sourceTable = previewContent.querySelector('table');
@@ -338,17 +346,21 @@
             const wrapper = document.createElement('div');
             
             // Apply styling to sandbox wrapper to ensure white background and clean text
-            wrapper.style.padding = '20px';
+            // Added padding to prevent border clipping
+            wrapper.style.padding = '30px'; 
             wrapper.style.background = 'white';
             wrapper.style.width = 'fit-content'; // Allow full width expansion
             
-            // Add title
-            const title = document.createElement('h2');
-            title.textContent = currentFile.name;
-            title.style.fontFamily = 'sans-serif';
-            title.style.marginBottom = '20px';
-            title.style.textAlign = 'center';
-            wrapper.appendChild(title);
+            // Add title if requested
+            if (showFilename) {
+                const title = document.createElement('h2');
+                title.textContent = currentFile.name.replace(/\.[^/.]+$/, ""); // Remove extension
+                title.style.fontFamily = 'sans-serif';
+                title.style.marginBottom = '20px';
+                title.style.textAlign = 'center';
+                title.style.color = '#000';
+                wrapper.appendChild(title);
+            }
 
             // Clone table
             const tableClone = sourceTable.cloneNode(true);
@@ -356,12 +368,17 @@
             // Style table for PDF Rendering (High Contrast, Borders)
             tableClone.style.borderCollapse = 'collapse';
             tableClone.style.width = 'auto'; // Let it flow naturally
+            tableClone.style.backgroundColor = 'white';
+            
+            // Robust Border Styling
             tableClone.querySelectorAll('td, th').forEach(cell => {
-                cell.style.border = '1px solid #000';
-                cell.style.padding = '4px 8px';
+                cell.style.border = '1px solid #000000'; // Explicit Black
+                cell.style.padding = '6px 8px';
                 cell.style.fontSize = '12px';
                 cell.style.fontFamily = 'Arial, sans-serif'; // Use standard fonts
-                cell.style.color = '#000';
+                cell.style.color = '#000000';
+                cell.style.boxSizing = 'border-box'; // Ensure borders are calculated inside
+                cell.style.backgroundColor = 'white'; // Prevent transparent background issues
             });
             
             wrapper.appendChild(tableClone);
@@ -369,7 +386,11 @@
 
             // 2. Render to Canvas
             // scale: 2 improves quality (retina-like)
-            const canvas = await html2canvas(wrapper, { scale: 2, useCORS: true });
+            const canvas = await html2canvas(wrapper, { 
+                scale: 2, 
+                useCORS: true,
+                backgroundColor: '#ffffff' // Force white background on canvas
+            });
             const imgData = canvas.toDataURL('image/png');
 
             // 3. Calculate Dimensions
