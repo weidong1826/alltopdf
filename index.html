@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>万能文件转 PDF 工具</title>
+    <!-- Tailwind CSS for UI -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- SheetJS for Excel Parsing -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <!-- jsPDF for PDF Generation -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <!-- html2canvas for DOM Rendering (Solving Chinese font issues & formatting) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    
+    <style>
+        /* Custom Styles */
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif; }
+        .drag-active { border-color: #3b82f6 !important; background-color: #eff6ff !important; }
+        
+        /* Preview Table Styles */
+        .preview-table-container {
+            overflow-x: auto;
+            border: 1px solid #e5e7eb;
+            border-radius: 0.5rem;
+            margin-top: 1rem;
+            background: white;
+        }
+        table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+        th, td { border: 1px solid #d1d5db; padding: 8px; text-align: left; white-space: nowrap; }
+        th { background-color: #f3f4f6; font-weight: 600; color: #374151; }
+        tr:nth-child(even) { background-color: #f9fafb; }
+
+        /* Loader */
+        .loader {
+            border: 3px solid #f3f3f3;
+            border-radius: 50%;
+            border-top: 3px solid #3b82f6;
+            width: 20px;
+            height: 20px;
+            -webkit-animation: spin 1s linear infinite; /* Safari */
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+        /* Hidden Print Container - Critical for Rendering */
+        #render-sandbox {
+            position: absolute;
+            top: -9999px;
+            left: -9999px;
+            width: auto; 
+            /* Let it grow naturally so we can capture full resolution */
+        }
+    </style>
+</head>
+<body class="bg-gray-50 text-gray-800 min-h-screen flex flex-col items-center py-10 px-4">
+
+    <!-- Header -->
+    <div class="text-center mb-10">
+        <h1 class="text-3xl font-bold text-gray-900 mb-2">📄 本地文件转 PDF 工具</h1>
+        <p class="text-gray-500">支持 Excel (.xlsx), 图片 (.jpg/.png), 文本 (.txt) - 安全离线处理</p>
+    </div>
+
+    <!-- Main Card -->
+    <div class="bg-white shadow-xl rounded-xl p-6 w-full max-w-4xl border border-gray-100">
+        
+        <!-- Dropzone -->
+        <div id="drop-zone" class="border-2 border-dashed border-gray-300 rounded-lg p-10 text-center cursor-pointer transition-all duration-200 hover:border-blue-400 hover:bg-gray-50 group">
+            <input type="file" id="file-input" class="hidden" accept=".xlsx, .xls, .png, .jpg, .jpeg, .txt" />
+            <div class="flex flex-col items-center justify-center space-y-3">
+                <svg class="w-12 h-12 text-gray-400 group-hover:text-blue-500 transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path>
+                </svg>
+                <p class="text-lg font-medium text-gray-700">点击或拖拽文件到此处</p>
+                <p class="text-sm text-gray-400">支持 Excel, PNG, JPG, TXT</p>
+            </div>
+        </div>
+
+        <!-- File Info & Options (Hidden initially) -->
+        <div id="controls-area" class="hidden mt-6 animate-fade-in">
+            <div class="flex items-center justify-between bg-blue-50 p-4 rounded-lg border border-blue-100 mb-6">
+                <div class="flex items-center space-x-3">
+                    <div class="bg-blue-500 text-white p-2 rounded">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+                    </div>
+                    <div>
+                        <p id="file-name" class="font-semibold text-gray-800">filename.xlsx</p>
+                        <p id="file-size" class="text-xs text-gray-500">0 KB</p>
+                    </div>
+                </div>
+                <button onclick="resetApp()" class="text-red-500 hover:text-red-700 text-sm font-medium">移除</button>
+            </div>
+
+            <!-- Configuration Grid -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+                <!-- Global Settings -->
+                <div class="space-y-4">
+                    <label class="block text-sm font-medium text-gray-700">页面设置</label>
+                    <div class="flex space-x-4">
+                        <select id="paper-size" class="block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm border p-2">
+                            <option value="a4">A4 (210 x 297 mm)</option>
+                            <option value="letter">Letter (216 x 279 mm)</option>
+                        </select>
+                        <select id="orientation" class="block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm border p-2">
+                            <option value="p">纵向 (Portrait)</option>
+                            <option value="l">横向 (Landscape)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Excel Specific Settings -->
+                <div id="excel-options" class="hidden space-y-4">
+                    <label class="block text-sm font-medium text-gray-700">Excel 选项</label>
+                    <div class="flex items-center space-x-2 mt-2">
+                        <input type="checkbox" id="fit-width" checked class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded">
+                        <label for="fit-width" class="text-sm text-gray-700">
+                            将所有列调整为一页宽度 (Fit All Columns)
+                        </label>
+                    </div>
+                    <p class="text-xs text-gray-400 mt-1">适用于列数较多的表格，会自动缩小比例以适应页面。</p>
+                </div>
+            </div>
+
+            <!-- Action Button -->
+            <button id="convert-btn" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-4 rounded-lg shadow transition duration-200 flex items-center justify-center space-x-2">
+                <span>转换并下载 PDF</span>
+                <div id="loading-spinner" class="loader hidden"></div>
+            </button>
+            <div id="error-msg" class="text-red-500 text-center mt-2 text-sm hidden"></div>
+        </div>
+
+        <!-- Preview Area -->
+        <div id="preview-container" class="mt-8 hidden">
+            <h3 class="text-lg font-medium text-gray-900 mb-3 border-b pb-2">预览内容</h3>
+            <div id="preview-content" class="preview-table-container max-h-96">
+                <!-- Content injected here -->
+            </div>
+        </div>
+    </div>
+
+    <!-- Hidden Sandbox for Rendering -->
+    <div id="render-sandbox"></div>
+
+    <script>
+        const { jsPDF } = window.jspdf;
+        
+        // State
+        let currentFile = null;
+        let fileType = null; // 'excel', 'image', 'text'
+        let fileContent = null; // Holds parsed data
+
+        // DOM Elements
+        const dropZone = document.getElementById('drop-zone');
+        const fileInput = document.getElementById('file-input');
+        const controlsArea = document.getElementById('controls-area');
+        const fileNameEl = document.getElementById('file-name');
+        const fileSizeEl = document.getElementById('file-size');
+        const previewContainer = document.getElementById('preview-container');
+        const previewContent = document.getElementById('preview-content');
+        const excelOptions = document.getElementById('excel-options');
+        const convertBtn = document.getElementById('convert-btn');
+        const loader = document.getElementById('loading-spinner');
+        const errorMsg = document.getElementById('error-msg');
+        const renderSandbox = document.getElementById('render-sandbox');
+
+        // Event Listeners
+        dropZone.addEventListener('click', () => fileInput.click());
+        fileInput.addEventListener('change', (e) => handleFile(e.target.files[0]));
+        
+        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+            dropZone.addEventListener(eventName, preventDefaults, false);
+        });
+
+        function preventDefaults(e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+
+        ['dragenter', 'dragover'].forEach(eventName => {
+            dropZone.addEventListener(eventName, () => dropZone.classList.add('drag-active'), false);
+        });
+
+        ['dragleave', 'drop'].forEach(eventName => {
+            dropZone.addEventListener(eventName, () => dropZone.classList.remove('drag-active'), false);
+        });
+
+        dropZone.addEventListener('drop', (e) => {
+            const dt = e.dataTransfer;
+            const files = dt.files;
+            handleFile(files[0]);
+        });
+
+        convertBtn.addEventListener('click', generatePDF);
+
+        function resetApp() {
+            currentFile = null;
+            fileType = null;
+            fileContent = null;
+            fileInput.value = '';
+            controlsArea.classList.add('hidden');
+            previewContainer.classList.add('hidden');
+            excelOptions.classList.add('hidden');
+            errorMsg.classList.add('hidden');
+            previewContent.innerHTML = '';
+            renderSandbox.innerHTML = '';
+        }
+
+        function handleFile(file) {
+            if (!file) return;
+
+            resetApp();
+            currentFile = file;
+            
+            // UI Updates
+            fileNameEl.textContent = file.name;
+            fileSizeEl.textContent = (file.size / 1024).toFixed(1) + ' KB';
+            controlsArea.classList.remove('hidden');
+
+            const ext = file.name.split('.').pop().toLowerCase();
+
+            if (['xlsx', 'xls'].includes(ext)) {
+                fileType = 'excel';
+                excelOptions.classList.remove('hidden');
+                parseExcel(file);
+            } else if (['jpg', 'jpeg', 'png'].includes(ext)) {
+                fileType = 'image';
+                parseImage(file);
+            } else if (['txt'].includes(ext)) {
+                fileType = 'text';
+                parseText(file);
+            } else {
+                showError("不支持的文件格式。请使用 Excel, 图片或 TXT 文件。");
+            }
+        }
+
+        function showError(msg) {
+            errorMsg.textContent = msg;
+            errorMsg.classList.remove('hidden');
+        }
+
+        // --- Parsers ---
+
+        function parseExcel(file) {
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const data = new Uint8Array(e.target.result);
+                const workbook = XLSX.read(data, { type: 'array' });
+                const firstSheetName = workbook.SheetNames[0];
+                const worksheet = workbook.Sheets[firstSheetName];
+                
+                // Convert to HTML
+                const html = XLSX.utils.sheet_to_html(worksheet, { id: 'excel-table' });
+                
+                previewContent.innerHTML = html;
+                previewContainer.classList.remove('hidden');
+                
+                // Style the generated table for preview
+                const table = previewContent.querySelector('table');
+                if(table) table.classList.add('w-full');
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        function parseImage(file) {
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                fileContent = e.target.result; // Base64
+                previewContent.innerHTML = `<img src="${fileContent}" class="max-w-full h-auto mx-auto shadow-md" />`;
+                previewContainer.classList.remove('hidden');
+            };
+            reader.readAsDataURL(file);
+        }
+
+        function parseText(file) {
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                fileContent = e.target.result;
+                previewContent.innerHTML = `<pre class="whitespace-pre-wrap font-mono text-sm bg-gray-50 p-4 rounded">${fileContent}</pre>`;
+                previewContainer.classList.remove('hidden');
+            };
+            reader.readAsText(file);
+        }
+
+        // --- PDF Generation ---
+
+        async function generatePDF() {
+            if (!currentFile) return;
+
+            // UI Loading state
+            convertBtn.disabled = true;
+            convertBtn.classList.add('opacity-75');
+            loader.classList.remove('hidden');
+            errorMsg.classList.add('hidden');
+
+            try {
+                const doc = new jsPDF({
+                    orientation: document.getElementById('orientation').value,
+                    unit: 'mm',
+                    format: document.getElementById('paper-size').value
+                });
+
+                const pageWidth = doc.internal.pageSize.getWidth();
+                const pageHeight = doc.internal.pageSize.getHeight();
+                const margin = 10; // mm
+                const contentWidth = pageWidth - (margin * 2);
+
+                if (fileType === 'excel') {
+                    await generateExcelPDF(doc, pageWidth, pageHeight, margin);
+                } else if (fileType === 'image') {
+                    await generateImagePDF(doc, pageWidth, pageHeight, margin);
+                } else if (fileType === 'text') {
+                    generateTextPDF(doc, pageWidth, pageHeight, margin);
+                }
+
+                // Save file
+                const outputName = currentFile.name.split('.')[0] + '.pdf';
+                doc.save(outputName);
+
+            } catch (err) {
+                console.error(err);
+                showError("转换失败: " + err.message);
+            } finally {
+                convertBtn.disabled = false;
+                convertBtn.classList.remove('opacity-75');
+                loader.classList.add('hidden');
+            }
+        }
+
+        async function generateExcelPDF(doc, pageWidth, pageHeight, margin) {
+            const fitWidth = document.getElementById('fit-width').checked;
+            
+            // 1. Clone the table to the sandbox for rendering
+            const sourceTable = previewContent.querySelector('table');
+            if (!sourceTable) throw new Error("无法读取表格数据");
+
+            // Create a clean container in sandbox
+            renderSandbox.innerHTML = '';
+            const wrapper = document.createElement('div');
+            
+            // Apply styling to sandbox wrapper to ensure white background and clean text
+            wrapper.style.padding = '20px';
+            wrapper.style.background = 'white';
+            wrapper.style.width = 'fit-content'; // Allow full width expansion
+            
+            // Add title
+            const title = document.createElement('h2');
+            title.textContent = currentFile.name;
+            title.style.fontFamily = 'sans-serif';
+            title.style.marginBottom = '20px';
+            title.style.textAlign = 'center';
+            wrapper.appendChild(title);
+
+            // Clone table
+            const tableClone = sourceTable.cloneNode(true);
+            
+            // Style table for PDF Rendering (High Contrast, Borders)
+            tableClone.style.borderCollapse = 'collapse';
+            tableClone.style.width = 'auto'; // Let it flow naturally
+            tableClone.querySelectorAll('td, th').forEach(cell => {
+                cell.style.border = '1px solid #000';
+                cell.style.padding = '4px 8px';
+                cell.style.fontSize = '12px';
+                cell.style.fontFamily = 'Arial, sans-serif'; // Use standard fonts
+                cell.style.color = '#000';
+            });
+            
+            wrapper.appendChild(tableClone);
+            renderSandbox.appendChild(wrapper);
+
+            // 2. Render to Canvas
+            // scale: 2 improves quality (retina-like)
+            const canvas = await html2canvas(wrapper, { scale: 2, useCORS: true });
+            const imgData = canvas.toDataURL('image/png');
+
+            // 3. Calculate Dimensions
+            const imgProps = doc.getImageProperties(imgData);
+            const pdfWidth = pageWidth - (margin * 2);
+            
+            // Logic for "Fit Width" vs Normal
+            let finalImgWidth, finalImgHeight;
+            
+            if (fitWidth) {
+                // Force image width to match content width of PDF
+                finalImgWidth = pdfWidth;
+                // Calculate height keeping aspect ratio
+                finalImgHeight = (imgProps.height * pdfWidth) / imgProps.width;
+            } else {
+                // Use natural dimensions (converted to mm), but cap at page width
+                const naturalWidthMm = imgProps.width * 0.264583 / 2; // px to mm (considering scale 2)
+                if (naturalWidthMm > pdfWidth) {
+                     finalImgWidth = pdfWidth;
+                     finalImgHeight = (imgProps.height * pdfWidth) / imgProps.width;
+                } else {
+                    finalImgWidth = naturalWidthMm;
+                    finalImgHeight = imgProps.height * 0.264583 / 2;
+                }
+            }
+
+            // 4. Add to PDF with Pagination (Slice the image vertically if too long)
+            let heightLeft = finalImgHeight;
+            let position = 0; // Negative offset for rendering
+            let pageContentHeight = pageHeight - (margin * 2);
+
+            // First page
+            doc.addImage(imgData, 'PNG', margin, margin, finalImgWidth, finalImgHeight);
+            heightLeft -= pageContentHeight;
+
+            // Subsequent pages
+            while (heightLeft > 0) {
+                position = heightLeft - finalImgHeight; // Shift image up
+                doc.addPage();
+                // We add the same image but shifted up. 
+                // Note: jsPDF clipping is tricky. 
+                // A better approach for massive tables is usually repeating the image with a negative Y offset.
+                // However, jsPDF doesn't natively crop images easily without context manipulation.
+                // Standard hack: Add image with negative Y coordinate.
+                doc.addImage(imgData, 'PNG', margin, margin - (finalImgHeight - heightLeft), finalImgWidth, finalImgHeight);
+                heightLeft -= pageContentHeight;
+            }
+            
+            // Cleanup
+            renderSandbox.innerHTML = '';
+        }
+
+        async function generateImagePDF(doc, pageWidth, pageHeight, margin) {
+            const imgProps = doc.getImageProperties(fileContent);
+            const pdfWidth = pageWidth - (margin * 2);
+            const pdfHeight = pageHeight - (margin * 2);
+            
+            // Calculate ratio to fit completely inside the page (contain)
+            const widthRatio = pdfWidth / imgProps.width;
+            const heightRatio = pdfHeight / imgProps.height;
+            const ratio = Math.min(widthRatio, heightRatio);
+            
+            const w = imgProps.width * ratio;
+            const h = imgProps.height * ratio;
+            
+            // Center image
+            const x = margin + (pdfWidth - w) / 2;
+            const y = margin + (pdfHeight - h) / 2;
+
+            doc.addImage(fileContent, 'JPEG', x, y, w, h);
+        }
+
+        function generateTextPDF(doc, pageWidth, pageHeight, margin) {
+            doc.setFont("helvetica", "normal"); // Standard font (no chinese support in pure text mode easily)
+            doc.setFontSize(10);
+            
+            const textLines = doc.splitTextToSize(fileContent, pageWidth - (margin * 2));
+            
+            // Simple pagination for text
+            let y = margin;
+            const lineHeight = 5; // mm
+            
+            // Warning for Chinese text
+            // Note: In a real-world pure JS single file, supporting Chinese text via .text() requires embedding a font.
+            // Since we can't embed a 5MB font here, we warn or use a trick.
+            // For this demo, we will check if it contains Chinese.
+            const hasChinese = /[\u4e00-\u9fa5]/.test(fileContent);
+            if (hasChinese) {
+               // Fallback: Render text to canvas first to support Chinese
+               alert("检测到中文字符。文本模式下为了支持中文，我们将把文本作为图片处理。");
+               // Use a temporary div in sandbox
+               renderSandbox.innerHTML = `<div style="font-family: sans-serif; padding: 20px; white-space: pre-wrap; width: 600px;">${fileContent}</div>`;
+               
+               return html2canvas(renderSandbox.children[0]).then(canvas => {
+                   const imgData = canvas.toDataURL('image/png');
+                   const imgProps = doc.getImageProperties(imgData);
+                   const pdfWidth = pageWidth - (margin * 2);
+                   const finalH = (imgProps.height * pdfWidth) / imgProps.width;
+                   doc.addImage(imgData, 'PNG', margin, margin, pdfWidth, finalH);
+                   renderSandbox.innerHTML = '';
+               });
+            }
+
+            // Standard Latin Text Handling
+            textLines.forEach(line => {
+                if (y + lineHeight > pageHeight - margin) {
+                    doc.addPage();
+                    y = margin;
+                }
+                doc.text(line, margin, y);
+                y += lineHeight;
+            });
+        }
+    </script>
+</body>
+</html>
